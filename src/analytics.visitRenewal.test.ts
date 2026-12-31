@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sendToRelay } from "./analyticsRelay";
-import { followVisitAnswer, setVisitRenewal } from "./analyticsSessionId";
+import { followVisitAnswer, resetVisitForTest } from "./analyticsSessionId";
 import { gameplaySession, startGameplaySession } from "./analytics";
 
-// What the session does when the visit number is replaced (No thanks, then
-// OK): the old window is reported, and the new one starts from nothing. The
+// What the session does when the visit number is replaced (the recordings
+// answer changed): the old window is reported, and the new one starts from
+// nothing. The
 // relay is stubbed, so each row's order against the swap is what is asserted.
 vi.mock("@vercel/speed-insights", () => ({ injectSpeedInsights: vi.fn() }));
 vi.mock("./analyticsRelay", () => ({ sendToRelay: vi.fn() }));
@@ -29,6 +30,7 @@ function declineThenAccept(): void {
 describe("the session when the visit number is replaced", () => {
   beforeEach(() => {
     sessionStorage.clear();
+    resetVisitForTest();
     window.location.href = prod;
     gameplaySession.reset();
     vi.mocked(sendToRelay).mockReset();
@@ -39,7 +41,6 @@ describe("the session when the visit number is replaced", () => {
   });
   afterEach(() => {
     vi.useRealTimers();
-    setVisitRenewal();
     window.location.href = localhost;
   });
 
@@ -57,6 +58,18 @@ describe("the session when the visit number is replaced", () => {
     window.dispatchEvent(new Event("pagehide"));
     expect(sent("session_builds")).toEqual([{ builds: 1 }, { builds: 1 }]);
     expect(sent("session_end")[1]).toEqual({ seconds: 10, final: true });
+  });
+
+  it("does the same when an OK is taken back", () => {
+    followVisitAnswer("yes");
+    gameplaySession.noteBuild("office", 4);
+    vi.setSystemTime(20_000);
+    followVisitAnswer("no");
+    expect(sent("session_builds")).toEqual([{ builds: 1 }]);
+    expect(sent("session_end")).toEqual([{ seconds: 20, final: false }]);
+    vi.setSystemTime(25_000);
+    window.dispatchEvent(new Event("pagehide"));
+    expect(sent("session_end")[1]).toEqual({ seconds: 5, final: true });
   });
 
   it("does not report the same tower's first build twice", () => {

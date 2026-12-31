@@ -231,10 +231,4 @@ describe("the visit number follows each answer", () => {
     expect(f.deps.follow.mock.calls).toEqual([["no"], ["yes"]]);
     before(f.deps.follow, f.deps.count);
   });
-
-  it("notes Don't count me as a No thanks", () => {
-    const f = fakeDeps();
-    stopRecordingsForPrivacy(f.deps);
-    expect(f.deps.follow).toHaveBeenCalledWith("no");
-  });
 });

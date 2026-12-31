@@ -118,7 +118,6 @@ export function stopRecordingsForPrivacy(deps: RecordingsDeps = liveDeps): void 
   closePrompt?.();
   closePrompt = null;
   pageAnswer = "no";
-  deps.follow("no");
   deps.stop();
 }
 

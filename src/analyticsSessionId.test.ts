@@ -19,7 +19,7 @@ function answer(word: "yes" | "no" | null): void {
   document.cookie = word ? `vc-consent=${word}; Path=/` : "vc-consent=; Max-Age=0; Path=/";
 }
 
-describe("the visit number across No thanks and OK", () => {
+describe("the visit number across a changed answer", () => {
   beforeEach(() => {
     sessionStorage.clear();
     beacon.mockClear();
@@ -38,6 +38,45 @@ describe("the visit number across No thanks and OK", () => {
     page.sendToRelay("tool_used", { tool: "office" });
     const [before, after] = sent();
     expect(after.session).toBe(before.session);
+  });
+
+  it("carries on through a first No thanks", async () => {
+    const page = await load();
+    page.sendToRelay("boot", {});
+    answer("no");
+    page.sendToRelay("tool_used", { tool: "office" });
+    page.sendToRelay("tool_used", { tool: "lobby" });
+    expect(new Set(sent().map((body) => body.session)).size).toBe(1);
+  });
+
+  it("is replaced when an OK is taken back, so No thanks never shares the recording's number", async () => {
+    const page = await load();
+    answer("yes");
+    page.setRelayLink(() => ({ $session_id: "rec-1" }));
+    page.sendToRelay("boot", { new_day: true, new_week: true });
+    answer("no");
+    page.sendToRelay("tool_used", { tool: "office" });
+    const [recorded, declined] = sent();
+    expect(recorded.properties.$session_id).toBe("rec-1");
+    expect(declined.session).not.toBe(recorded.session);
+  });
+
+  it("is replaced after a reload that follows No thanks in another window", async () => {
+    answer("yes");
+    (await load()).sendToRelay("boot", {});
+    answer("no");
+    (await load()).sendToRelay("boot", {});
+    const [recorded, after] = sent();
+    expect(after.session).not.toBe(recorded.session);
+  });
+
+  it("is replaced each time the answer changes back", async () => {
+    const page = await load();
+    for (const word of ["no", "yes", "no", "yes"] as const) {
+      answer(word);
+      page.sendToRelay("tool_used", { tool: word });
+    }
+    expect(new Set(sent().map((body) => body.session)).size).toBe(4);
   });
 
   it("is replaced by an OK that follows No thanks, and the recording joins only the new one", async () => {

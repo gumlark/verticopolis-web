@@ -5,9 +5,10 @@ import { consentAnswer, type ConsentAnswer } from "@verticopolis/components/cons
  * random id per tab, kept in `sessionStorage` so a reload continues it, and
  * gone when the tab closes.
  *
- * One thing replaces it inside a tab: No thanks and then OK. A recording may
- * follow the OK, so what was counted under No thanks must not share its number
- * ({@link followVisitAnswer}). A first OK keeps the number.
+ * One thing replaces it inside a tab: the recordings answer changing between
+ * OK and No thanks, either way round. A recording goes with an OK, so what is
+ * counted under No thanks must not share its number
+ * ({@link followVisitAnswer}). A first answer keeps the number.
  */
 
 /** The `sessionStorage` key the per-session id rides. `sessionStorage` (NOT
@@ -24,10 +25,10 @@ import { consentAnswer, type ConsentAnswer } from "@verticopolis/components/cons
  *  cookieless, consent-banner-free posture holds. */
 const SESSION_KEY = "vc-analytics-session";
 
-/** `sessionStorage` flags beside the id, each "1" or absent: the current id
- *  has been counted under No thanks, and this tab's id has replaced one that
- *  had. They live and die with the id, and are never sent. */
-const DECLINED_KEY = "vc-analytics-declined";
+/** `sessionStorage` notes beside the id: the answer (`yes` or `no`) the
+ *  current id has been counted under, and whether this tab's id has replaced
+ *  an earlier one (`1`). They live and die with the id, and are never sent. */
+const ANSWER_KEY = "vc-analytics-answer";
 const RENEWED_KEY = "vc-analytics-renewed";
 
 /** In-memory memo of the per-session id for this page's life; seeded from
@@ -95,22 +96,19 @@ export function sessionId(): string {
   return session;
 }
 
-/** The two flags' memos for this page; storage is read once. */
-const flags = new Map<string, boolean>();
+/** The two notes' memos for this page; storage is read once, and the memo
+ *  holds them where storage is blocked. */
+const notes = new Map<string, string | undefined>();
 
-function flagged(key: string): boolean {
-  let on = flags.get(key);
-  if (on === undefined) {
-    on = readStored(key) === "1";
-    flags.set(key, on);
-  }
-  return on;
+function noted(key: string): string | undefined {
+  if (!notes.has(key)) notes.set(key, readStored(key));
+  return notes.get(key);
 }
 
-function setFlag(key: string, on: boolean): void {
-  if (flags.get(key) === on) return;
-  flags.set(key, on);
-  store(key, on ? "1" : null);
+function note(key: string, value: string): void {
+  if (noted(key) === value) return;
+  notes.set(key, value);
+  store(key, value);
 }
 
 /** Runs a renewal with whatever has to happen on each side of the new id:
@@ -132,9 +130,9 @@ export function renewingVisit(): boolean {
   return renewing;
 }
 
-/** Whether this tab's number has replaced one counted under No thanks. */
+/** Whether this tab's number has replaced an earlier one. */
 export function visitRenewed(): boolean {
-  return flagged(RENEWED_KEY);
+  return noted(RENEWED_KEY) === "1";
 }
 
 /** Replace the id. Surroundings that throw still get it replaced. */
@@ -144,8 +142,7 @@ function renewVisit(): void {
     swapped = true;
     session = mintId();
     store(SESSION_KEY, session);
-    setFlag(DECLINED_KEY, false);
-    setFlag(RENEWED_KEY, true);
+    note(RENEWED_KEY, "1");
   };
   renewing = true;
   try {
@@ -159,16 +156,24 @@ function renewVisit(): void {
 }
 
 /**
- * Keep the visit number in step with the recordings answer: note a number
- * counted under No thanks, and replace it once the answer is OK. It runs
- * before anything that carries or fills a number is composed, so an answer
- * given in another window, or before a reload, is followed too. No answer
- * (never asked, or cookies blocked) changes nothing; a page whose cookies are
- * blocked passes its own answer.
- * Cost: a cookie read per call; a renewal once per No thanks and OK.
+ * Keep the visit number in step with the recordings answer: note the answer it
+ * is counted under, and replace it when that changes. It runs before anything
+ * that carries or fills a number is composed, so an answer given in another
+ * window, or before a reload, is followed too. No answer (never asked, or
+ * cookies blocked) changes nothing; a page whose cookies are blocked passes
+ * its own answer.
+ * Cost: a cookie read per call; a renewal once per changed answer.
  */
 export function followVisitAnswer(answer: ConsentAnswer | null = consentAnswer()): void {
-  if (renewing) return;
-  if (answer === "no") setFlag(DECLINED_KEY, true);
-  else if (answer === "yes" && flagged(DECLINED_KEY)) renewVisit();
+  if (renewing || answer === null) return;
+  const under = noted(ANSWER_KEY);
+  if (under !== undefined && under !== answer) renewVisit();
+  note(ANSWER_KEY, answer);
+}
+
+/** Forget the page's memos (tests only). */
+export function resetVisitForTest(): void {
+  session = undefined;
+  notes.clear();
+  aroundRenewal = swapOnly;
 }
