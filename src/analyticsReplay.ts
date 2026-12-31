@@ -220,13 +220,18 @@ export async function startRecordings(load: ReplayLoader = loadVendor): Promise<
     }
     state = "loading";
     const c = await load();
+    // The answer may have changed while the client loaded: then nothing is
+    // started, and PostHog is never contacted.
+    if (wantOff || !recordingAllowed()) {
+      state = "off";
+      stopRecordings();
+      return;
+    }
     c.init(POSTHOG_PUBLIC_KEY, replayConfig());
     // The relay never asks PostHog to place an IP; neither do recordings.
     c.register({ $geoip_disable: true, ...countProperties() });
     client = c;
     running(c);
-    // The answer may have changed while the client loaded.
-    if (wantOff || !recordingAllowed()) stopRecordings();
   } catch {
     state = "off";
   }

@@ -5,7 +5,7 @@ import { clearActionLatches } from "./analyticsActions";
 import { clearMenuPicks } from "./analyticsMenus";
 import { trackPageView } from "./analyticsPageView";
 import { noteCrash as reportCrash, releaseCrashThrottle as releaseCrashSlots, takeCrashCount } from "./analyticsCrash";
-import { flushEngineStatus, renewPageLifeId, resetEngineStatus } from "./analyticsEngineStatus";
+import { flushEngineStatus, resetEngineStatus } from "./analyticsEngineStatus";
 import { followVisitAnswer } from "./analyticsSessionId";
 import { analyticsTowerProps, resetAnalyticsTower } from "./analyticsTower";
 import { SimCostTally, SIM_COST_MIN_GAME_HOURS } from "./analyticsSimCost";
@@ -198,6 +198,8 @@ class GameplaySession {
   /** Report a crash (crash-screen moment). Capped and deduplicated per page life;
    *  the signal and its guard live in `analyticsCrash.ts`. */
   noteCrash(info: GameplayEvents["crash"]): void {
+    // So the crash row and its page-life total land in the same visit.
+    followVisitAnswer();
     reportCrash(info);
   }
 
@@ -434,7 +436,6 @@ class GameplaySession {
     // Read after `end` has folded the engine's pending events, which move it.
     const built = this.built;
     swap();
-    renewPageLifeId();
     this.startEpoch();
     this.built = built;
     if (running) this.begin();

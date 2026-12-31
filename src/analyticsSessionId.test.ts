@@ -5,7 +5,8 @@ async function load() {
   vi.resetModules();
   const relay = await import("./analyticsRelay");
   const visit = await import("./analyticsSessionId");
-  return { ...relay, ...visit };
+  const { pageLifeId } = await import("./analyticsEngineStatus");
+  return { ...relay, ...visit, pageLifeId };
 }
 
 const beacon = vi.fn((_path: string, _body?: BodyInit) => true);
@@ -38,6 +39,16 @@ describe("the visit number across a changed answer", () => {
     page.sendToRelay("tool_used", { tool: "office" });
     const [before, after] = sent();
     expect(after.session).toBe(before.session);
+  });
+
+  it("gives the page life a new id too, before the game session has started", async () => {
+    // Boot's engine rows name the page life while the engine is still loading.
+    answer("no");
+    const page = await load();
+    const before = page.pageLifeId();
+    expect(page.pageLifeId()).toBe(before);
+    answer("yes");
+    expect(page.pageLifeId()).not.toBe(before);
   });
 
   it("carries on through a first No thanks", async () => {

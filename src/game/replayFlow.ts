@@ -95,9 +95,11 @@ export function toggleRecordings(deps: RecordingsDeps = liveDeps): boolean {
   closePrompt?.();
   closePrompt = null;
   keep(on ? "yes" : "no", deps);
+  // Stopped before the count, so an off row never carries the recording's id,
+  // even where blocked cookies leave only this page knowing the answer.
+  if (!on) deps.stop();
   deps.count("recordings_switch", on ? "on" : "off");
   if (on) deps.start();
-  else deps.stop();
   return on;
 }
 
@@ -108,9 +110,11 @@ export function followPrivacyAnswer(answer: ConsentAnswer, deps: RecordingsDeps 
   closePrompt = null;
   pageAnswer = answer;
   deps.follow(answer);
+  const record = answer === "yes" && deps.offered();
+  // Stopped before the count, as the menu's switch does.
+  if (!record) deps.stop();
   deps.count("recordings_switch", answer === "yes" ? "on" : "off");
-  if (answer === "yes" && deps.offered()) deps.start();
-  else deps.stop();
+  if (record) deps.start();
 }
 
 /** Don't count me was chosen: stop recording and never ask on this page. */

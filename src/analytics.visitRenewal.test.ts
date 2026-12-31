@@ -142,6 +142,25 @@ describe("the session when the visit number is replaced", () => {
     expect(sent("app_action")).toHaveLength(2);
   });
 
+  it("puts a crash and its total in the same visit when another window changed the answer", () => {
+    answeredElsewhere("no");
+    gameplaySession.noteStar(2);
+    answeredElsewhere("yes");
+    gameplaySession.noteCrash({
+      kind: "webgl_context_lost",
+      repeat: false,
+      recoveryFailed: false,
+      saveFlushed: true,
+      behindSplash: false,
+      version: "1.0.0",
+      star: 2,
+      population: 10,
+    });
+    expect(sent("session_crashes")).toEqual([]);
+    window.dispatchEvent(new Event("pagehide"));
+    expect(sent("session_crashes")).toEqual([{ crashes: 1 }]);
+  });
+
   it("starts the new visit's menu picks with none before them", () => {
     const pick = {
       menu: "file",

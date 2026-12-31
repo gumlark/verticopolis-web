@@ -161,7 +161,7 @@ describe("startRecordings", () => {
     stopRecordings(null);
     finish(c);
     await pending;
-    expect(c.stopSessionRecording).toHaveBeenCalledTimes(1);
+    expect(c.init).not.toHaveBeenCalled();
     expect(recordingsRunning()).toBe(false);
     expect(lastLink()).toBeNull();
   });
@@ -274,7 +274,7 @@ describe("No thanks given in another window", () => {
     keep("vc-consent=no; Path=/");
     finish(c);
     await pending;
-    expect(c.stopSessionRecording).toHaveBeenCalledTimes(1);
+    expect(c.init).not.toHaveBeenCalled();
     expect(recordingsRunning()).toBe(false);
   });
 

@@ -231,4 +231,13 @@ describe("the visit number follows each answer", () => {
     expect(f.deps.follow.mock.calls).toEqual([["no"], ["yes"]]);
     before(f.deps.follow, f.deps.count);
   });
+
+  it("stops the recording before a switch off is counted, from either place", () => {
+    const menu = fakeDeps({ stored: "yes" });
+    toggleRecordings(menu.deps);
+    before(menu.deps.stop, menu.deps.count);
+    const privacy = fakeDeps({ storeWorks: false });
+    followPrivacyAnswer("no", privacy.deps);
+    before(privacy.deps.stop, privacy.deps.count);
+  });
 });
