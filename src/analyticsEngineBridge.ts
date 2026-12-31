@@ -4,6 +4,7 @@ import type { GameplayEvent } from "@verticopolis/engine/events/gameplayEvents";
 import type { GameplayEventSource } from "@verticopolis/engine/port/portEvents";
 import { RateLimiter } from "./analyticsRateLimit";
 import { gameplaySession } from "./analyticsSession";
+import { followVisitAnswer } from "./analyticsSessionId";
 import { nextAnalyticsTower } from "./analyticsTower";
 import {
   trackBombOutcome,
@@ -256,6 +257,8 @@ export function drainEngineEvents(
     stats.discarded += batch.length;
     return;
   }
+  // Before the folds count or latch anything: a changed answer opens a new window.
+  if (batch.length > 0) followVisitAnswer();
   forwardGameplayEvents(batch, now);
 }
 
@@ -273,9 +276,8 @@ export function flushBeforeTowerSwap(): void {
 
 /** Bind the bridge to the live tower, so the session can fold the engine's
  *  last events before it reports (page hide) and before a swap, and drop them unsent when the
- *  window they belong to closes (`GameplaySession.startEpoch`, reached only
- *  from the session reset since #991). Called once at
- *  boot. */
+ *  window they belong to closes (`GameplaySession.startEpoch`, at a renewed
+ *  visit number and at the session reset). Called once at boot. */
 export function bindEngineBridge(live: () => GameplayEventSource | undefined): void {
   liveSource = live;
   gameplaySession.setEngineFlush((closing) => {

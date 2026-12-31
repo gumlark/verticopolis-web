@@ -1,4 +1,5 @@
 import { trackEvent, type GameplayEvents } from "./analyticsCore";
+import { followVisitAnswer, sessionId } from "./analyticsSessionId";
 import { APP_VERSION } from "./appVersion";
 import type { EngagedBy } from "./analyticsEngagement";
 import { FALLBACK_REASONS, type BootStage, type FallbackReason, type FallbackStage } from "./engineHost/engineBoot";
@@ -140,14 +141,22 @@ const reasonsSent = new Set<EngineStatusReason>();
 /** A row the cap dropped since the last row went out. */
 let dropped = false;
 let pageLife: string | undefined;
+/** The visit number {@link pageLife} was minted under. */
+let pageLifeVisit: string | undefined;
 let attemptSent = false;
 let engagedSent = false;
 
 /** The page-life id: minted at the page life's first row, held in memory
  *  only, so a reload starts a new one while the relay's session id carries
- *  over. */
+ *  over. A replaced session id gets a new one too, from any point in the
+ *  page's life, so the two ids never share it. */
 export function pageLifeId(): string {
-  if (pageLife !== undefined) return pageLife;
+  // Every row naming the page life asks here, so a new visit number is taken
+  // before the row is built and the two never straddle it.
+  followVisitAnswer();
+  const visit = sessionId();
+  if (pageLife !== undefined && pageLifeVisit === visit) return pageLife;
+  pageLifeVisit = visit;
   try {
     pageLife =
       typeof crypto !== "undefined" && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : fallbackId();

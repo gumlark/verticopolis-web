@@ -25,6 +25,7 @@ function fakeDeps(opts: { offered?: boolean; stored?: ConsentAnswer | null; stor
     save: vi.fn((a: ConsentAnswer) => {
       if (opts.storeWorks !== false) stored = a;
     }),
+    follow: vi.fn(),
     start: vi.fn(),
     stop: vi.fn(),
     ask: vi.fn((onAnswer: (a: PromptAnswer) => void) => {
@@ -198,5 +199,45 @@ describe("answers from the Privacy window", () => {
     expect(recordingsChecked(f.deps)).toBe(false);
     startRecordingsFlow(f.deps);
     expect(f.deps.ask).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the visit number follows each answer", () => {
+  /** The calls of one kind, in the order they happened among `a` and `b`. */
+  const before = (a: { mock: { invocationCallOrder: number[] } }, b: { mock: { invocationCallOrder: number[] } }) =>
+    expect(a.mock.invocationCallOrder[0]).toBeLessThan(b.mock.invocationCallOrder[0]);
+
+  it("moves it before the question's OK is counted", () => {
+    const f = fakeDeps();
+    startRecordingsFlow(f.deps);
+    f.runTimer();
+    f.answer("yes");
+    expect(f.deps.follow).toHaveBeenCalledWith("yes");
+    before(f.deps.follow, f.deps.count);
+    before(f.deps.follow, f.deps.start);
+  });
+
+  it("moves it before the menu's switch is counted", () => {
+    const f = fakeDeps({ stored: "no" });
+    toggleRecordings(f.deps);
+    expect(f.deps.follow).toHaveBeenCalledWith("yes");
+    before(f.deps.follow, f.deps.count);
+  });
+
+  it("moves it for the Privacy window's answer, which the page may not be able to keep", () => {
+    const f = fakeDeps({ storeWorks: false });
+    followPrivacyAnswer("no", f.deps);
+    followPrivacyAnswer("yes", f.deps);
+    expect(f.deps.follow.mock.calls).toEqual([["no"], ["yes"]]);
+    before(f.deps.follow, f.deps.count);
+  });
+
+  it("stops the recording before a switch off is counted, from either place", () => {
+    const menu = fakeDeps({ stored: "yes" });
+    toggleRecordings(menu.deps);
+    before(menu.deps.stop, menu.deps.count);
+    const privacy = fakeDeps({ storeWorks: false });
+    followPrivacyAnswer("no", privacy.deps);
+    before(privacy.deps.stop, privacy.deps.count);
   });
 });

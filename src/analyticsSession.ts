@@ -5,7 +5,8 @@ import { clearActionLatches } from "./analyticsActions";
 import { clearMenuPicks } from "./analyticsMenus";
 import { trackPageView } from "./analyticsPageView";
 import { noteCrash as reportCrash, releaseCrashThrottle as releaseCrashSlots, takeCrashCount } from "./analyticsCrash";
-import { resetEngineStatus } from "./analyticsEngineStatus";
+import { flushEngineStatus, resetEngineStatus } from "./analyticsEngineStatus";
+import { followVisitAnswer } from "./analyticsSessionId";
 import { analyticsTowerProps, resetAnalyticsTower } from "./analyticsTower";
 import { SimCostTally, SIM_COST_MIN_GAME_HOURS } from "./analyticsSimCost";
 
@@ -117,6 +118,8 @@ class GameplaySession {
    *  so a redundant `begin` (a defensive double boot, a visible event with no
    *  prior hide) can't reset the clock. */
   begin(): void {
+    // Another window's OK is taken before this segment banks anything.
+    followVisitAnswer();
     if (this.resumedAt !== null) return;
     this.resumedAt = Date.now();
     // Re-anchor the fps sampler: the first frame of this segment establishes the
@@ -166,6 +169,8 @@ class GameplaySession {
   /** A tool was selected. Fires `tool_used` once per distinct tool, so a session
    *  reports its tool mix rather than one event per selection. */
   noteToolUsed(tool: string): void {
+    // A changed answer opens a new window before its latches are read.
+    followVisitAnswer();
     if (this.toolsSeen.has(tool)) return;
     this.toolsSeen.add(tool);
     trackEvent("tool_used", { tool });
@@ -193,6 +198,8 @@ class GameplaySession {
   /** Report a crash (crash-screen moment). Capped and deduplicated per page life;
    *  the signal and its guard live in `analyticsCrash.ts`. */
   noteCrash(info: GameplayEvents["crash"]): void {
+    // So the crash row and its page-life total land in the same visit.
+    followVisitAnswer();
     reportCrash(info);
   }
 
@@ -298,7 +305,9 @@ class GameplaySession {
    *  PAGEHIDE, which is not quite the same as the session's last word: a
    *  bfcache entry fires `pagehide` too, so a restored-and-resumed session can
    *  spend the allowance early and report its real ending without the flag. */
-  end(isFinal = false): void {
+  end(isFinal = false, closing = false): void {
+    // Before anything is composed, so no report straddles two visit numbers.
+    followVisitAnswer();
     // Fold the engine's last events first, so a build or a fire in the final
     // frame before the hide is in the summaries below.
     this.engineFlush?.(false);
@@ -375,7 +384,7 @@ class GameplaySession {
     // `pagehide` (tab close / navigation / bfcache) captures the whole session. A
     // session whose `pagehide` never fires (a hard mobile kill) simply drops from
     // both the numerator and the denominator, so the RATE stays unbiased.
-    if (isFinal && this.played && !this.emergReported) {
+    if ((isFinal || closing) && this.played && !this.emergReported) {
       this.emergReported = true;
       trackEvent("session_emergencies", {
         fires: this.emerg.fires,
@@ -388,7 +397,7 @@ class GameplaySession {
     // sent only when there was one: it needs no zero-denominator, since the
     // sessions come from `session_end`. Taking the count here and not at the
     // hide keeps a later bfcache restore from reporting the same crashes twice.
-    if (isFinal) {
+    if (isFinal || closing) {
       const crashesSeen = takeCrashCount();
       if (crashesSeen > 0) trackEvent("session_crashes", { crashes: crashesSeen });
     }
@@ -416,15 +425,28 @@ class GameplaySession {
     return true;
   }
 
+  /** The visit number is being replaced (No thanks, then OK): report this
+   *  window under the old number, as at a page close but with `final` false,
+   *  then start a new one. The tower's funnel stays where it was, so its
+   *  first build is not reported twice. */
+  renewVisit(swap: () => void): void {
+    const running = this.resumedAt !== null;
+    flushEngineStatus();
+    this.end(false, true);
+    // Read after `end` has folded the engine's pending events, which move it.
+    const built = this.built;
+    swap();
+    this.startEpoch();
+    this.built = built;
+    if (running) this.begin();
+  }
+
   /**
    * Open a fresh measurement window: drop everything banked so far, and re-open
    * every latch, so the next summary describes only what happens from here.
    * The engine's pending gameplay events are dropped unsent with the window.
    *
-   * Its only caller is {@link reset}, the test hook: no production path opens a
-   * new window since the desktop consent flow was retired (#991). It stays a
-   * separate method because the engine-bridge tests drive the window close on
-   * its own, without the rest of the reset.
+   * {@link renewVisit} calls it, and {@link reset}, the test hook.
    *
    * Two things deliberately survive: `armed`, because the page-hide listeners
    * are wired once per tab and a second pair would double-count `session_end`,

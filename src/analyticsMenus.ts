@@ -1,4 +1,5 @@
 import { trackEvent } from "./analyticsCore";
+import { followVisitAnswer } from "./analyticsSessionId";
 import type { MenuDismissHow, MenuOpenVia } from "@verticopolis/components/windows/menuBar";
 
 /**
@@ -131,6 +132,7 @@ export function trackMenuOpen(props: MenuOpenProps): void {
 
 /** Report a pick; `after` comes from the page life's last real pick. */
 export function trackMenuPick(props: Omit<MenuPickProps, "after">): void {
+  followVisitAnswer(); // a new visit number forgets the pick before this one
   const sent: MenuPickProps = { ...props, after: lastPick };
   if (!props.grayed) lastPick = props.item;
   trackEvent("menu_pick", sent);

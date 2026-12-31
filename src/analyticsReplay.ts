@@ -7,8 +7,10 @@ import {
   scrubPlayerText,
   type PlayerTextMatcher,
 } from "./analyticsPlayerText";
+import { consentAnswer } from "@verticopolis/components/consent/answer";
 import { consentCookieDomain } from "@verticopolis/components/consent/cookies";
 import { setRelayLink } from "./analyticsRelay";
+import { followVisitAnswer } from "./analyticsSessionId";
 import { POSTHOG_API_HOST, POSTHOG_PUBLIC_KEY, POSTHOG_UI_HOST } from "./posthogSetup";
 
 /**
@@ -18,7 +20,9 @@ import { POSTHOG_API_HOST, POSTHOG_PUBLIC_KEY, POSTHOG_UI_HOST } from "./posthog
  * visitor id), and records; turning recordings off stops them, deletes that
  * cookie and keeps none again. The anonymous counts keep going through the
  * relay either way; while recording, each count carries the recording's id
- * so the two line up in PostHog.
+ * so the two line up in PostHog. No thanks given in another window (or Don't
+ * count me) stops this one too: nothing it holds is sent from that moment,
+ * and it stops recording within {@link ANSWER_CHECK_MS}.
  */
 
 /** The part of the posthog-js client this module drives. */
@@ -42,6 +46,17 @@ const loadVendor: ReplayLoader = async () => (await import("./replayVendor")).de
 export const MASK_REFRESH_MS = 1000;
 
 let matcher: { at: number; version: number; value: PlayerTextMatcher } | null = null;
+
+/** How often a recording page reads the kept answer, for a No thanks given in
+ *  another window where the browser sends no cookie change events. */
+export const ANSWER_CHECK_MS = 1000;
+
+/** Whether the kept answer still lets this page send what it records. No
+ *  answer keeps going: blocked cookies keep the OK on the page alone.
+ *  Cost: a cookie read per recording batch, about one every two seconds. */
+function recordingAllowed(): boolean {
+  return consentAnswer() !== "no";
+}
 
 /** `text` with every piece of player text the game knows (tower, file and
  *  room names) replaced, for a recording. The list is rebuilt when the game
@@ -120,6 +135,7 @@ export function replayConfig(): Partial<PostHogConfig> {
     capture_heatmaps: false,
     capture_dead_clicks: false,
     capture_performance: false,
+    before_send: (result) => (recordingAllowed() ? result : null),
     enable_recording_console_log: false,
     disable_surveys: true,
     // Recording settings still load; no feature flag is evaluated.
@@ -153,8 +169,38 @@ let wantOff = false;
 /** The cookie posthog-js keeps with `persistence: "cookie"`. */
 export const REPLAY_COOKIE = `ph_${POSTHOG_PUBLIC_KEY}_posthog`;
 
+/** Stops the watch on the kept answer while recording. */
+let unwatch: (() => void) | null = null;
+
+/** While recording, stop as soon as the kept answer turns to no. */
+function watchAnswer(): void {
+  unwatch?.();
+  const check = () => {
+    if (recordingAllowed()) return;
+    // This window's number is now counted under No thanks, sent or not yet.
+    followVisitAnswer("no");
+    stopRecordings();
+  };
+  const timer = setInterval(check, ANSWER_CHECK_MS);
+  const cookies = (globalThis as { cookieStore?: EventTarget }).cookieStore;
+  cookies?.addEventListener("change", check);
+  unwatch = () => {
+    clearInterval(timer);
+    cookies?.removeEventListener("change", check);
+    unwatch = null;
+  };
+}
+
+/** Recording has started: line the counts up with it and watch the answer. */
+function running(c: ReplayClient): void {
+  state = "on";
+  link(c);
+  watchAnswer();
+}
+
 function link(c: ReplayClient): void {
   setRelayLink(() => {
+    if (!recordingAllowed()) return null;
     const id = c.get_session_id();
     return id ? { $session_id: id } : null;
   });
@@ -169,19 +215,23 @@ export async function startRecordings(load: ReplayLoader = loadVendor): Promise<
     if (client) {
       client.set_config({ disable_persistence: false });
       client.startSessionRecording();
-      state = "on";
-      link(client);
+      running(client);
       return;
     }
     state = "loading";
     const c = await load();
+    // The answer may have changed while the client loaded: then nothing is
+    // started, and PostHog is never contacted.
+    if (wantOff || !recordingAllowed()) {
+      state = "off";
+      stopRecordings();
+      return;
+    }
     c.init(POSTHOG_PUBLIC_KEY, replayConfig());
     // The relay never asks PostHog to place an IP; neither do recordings.
     c.register({ $geoip_disable: true, ...countProperties() });
     client = c;
-    state = "on";
-    link(c);
-    if (wantOff) stopRecordings();
+    running(c);
   } catch {
     state = "off";
   }
@@ -194,6 +244,7 @@ export function stopRecordings(
   hostname: string = globalThis.location?.hostname ?? "",
 ): void {
   setRelayLink(null);
+  unwatch?.();
   if (state === "loading") {
     wantOff = true;
     return;
@@ -226,6 +277,7 @@ export function recordingsRunning(): boolean {
 
 /** Forget the module's state (tests only). */
 export function resetReplayForTest(): void {
+  unwatch?.();
   client = null;
   state = "off";
   wantOff = false;

@@ -32,11 +32,23 @@ under this posture, is in
   `$process_person_profile: false`. No cookie is set and no person profile
   exists.
 - **The session id is per tab.** `distinct_id` is a random id kept in
-  `sessionStorage` (`src/analyticsRelay.ts`). It survives a same-tab reload, so
-  one session can span several page lives, and it dies with the tab. Nothing
-  links one visit to the next. The session's facts (`returning` and the visit
+  `sessionStorage` (`src/analyticsSessionId.ts`). It survives a same-tab
+  reload, so one session can span several page lives, and it dies with the tab.
+  Nothing links one visit to the next. The session's facts (`returning` and the visit
   counter below) are kept beside it (`vc-analytics-visit`,
   `src/analyticsVisits.ts`) and die with it.
+- **A changed recordings answer starts a new session id.** A recording goes
+  with an OK, so what is counted under No thanks must not share its id, whether
+  it was counted before the OK or after it. The tab notes the answer its id is
+  counted under (`vc-analytics-answer` in `sessionStorage`, never sent). When
+  the answer changes between OK and No thanks, whether in this window, in
+  another window or before a reload, the page reports the old window's
+  summaries (`session_end` with `final: false`) under the old id and then takes
+  a new one, with a new `page_life`; an open tower's `first_build` is not sent
+  again. `vc-analytics-renewed` marks the tab from then on, and its events send
+  `new_day` and `new_week` as false, since the first id already counted them.
+  Each change makes another session for the tab, and the new one has no `boot`
+  or `$pageview` unless the page reloads. A first answer keeps the id.
 - **The visit counter has no id.** The device keeps, in `localStorage`
   (`vc-analytics-visits`), the UTC week it first played, the UTC day and week
   it last played, and the day the note was started, and moves them only where
@@ -81,7 +93,8 @@ under this posture, is in
   2026-12-23; the desktop build keeps its own terms). Choosing Don't count me
   mid-page stops the page at once: recordings stop, the recording answer and
   posthog-js's ID and cookies and the visit note are removed, and Vercel's reports drop at their
-  `beforeSend`. An automated browser (`navigator.webdriver`, or a user agent naming
+  `beforeSend`. Other open pages stop too: each reads the cookie again before it
+  sends, and stays stopped until its next load. An automated browser (`navigator.webdriver`, or a user agent naming
   a bot, crawler, spider, headless browser or Lighthouse) sends nothing. A
   preview build sends nothing; the live site and staging count an ordinary
   visit. `?count=off` on any page sends nothing from that tab until it closes
@@ -239,7 +252,7 @@ release that sends them):
 | Field | Values | Why |
 | --- | --- | --- |
 | `tower_n` | 1 to 50 | Which tower of this page life the event belongs to. An ordinal held in memory and never stored, so a reload starts it over. It moves on whenever the game takes up another tower (a New, an Open, an import) and at each founding the engine reports, so it has gaps; only two events carrying the same number matter. An undo or redo keeps it. 50 means the 50th tower or a later one, so a per-tower count leaves it out |
-| `page_life` | random id | The same in-memory page-life id the `engine_status` rows carry: minted once per page life and never stored. It keeps two page lives of one tab apart, since `tower_n` starts over on a reload |
+| `page_life` | random id | The same in-memory page-life id the `engine_status` rows carry: minted once per page life and never stored, and replaced when the session id is (a changed recordings answer). It keeps two page lives of one tab apart, since `tower_n` starts over on a reload |
 
 Together they name one tower of one page life and nothing more: they cannot
 link a page life to another visit, a device or a person, and the tower's name
@@ -555,8 +568,12 @@ offers it, to ordinary visits. The answer is kept in the
 site and its subdomains so one answer covers them all, host-only on previews)
 and never sent to PostHog. The posthog-js cookie is cross-subdomain too. While a recording runs, every
 relay event carries its `$session_id`, so PostHog links counts to the replay;
-the relay's own `distinct_id` (the per-tab session id) is unchanged, so the
-`session_lengths` view reads the same as before. Recordings go through the studio's
+the relay's own `distinct_id` stays the per-tab session id, replaced only when
+the answer changes between OK and No thanks (see Posture). No thanks or Don't count me given in
+another window stops this window's recording within a second, without it
+being focused: from that moment it sends no recording data and its counts carry
+no `$session_id`, and what it had not yet handed to the sender is dropped.
+Recordings go through the studio's
 shared address, `https://e.gumlark.com` (PostHog's managed reverse proxy); that
 address and the project key live in one place, `src/posthogSetup.ts`.
 
@@ -786,7 +803,7 @@ error does; see above.)
 | `fallback_stage` | `none`, `load`, `start`, `adopt`, `undo` | Where the latest fallback happened: loading the package, the first tower (or a boot step just after it, for `other`), a later tower (a load or new game) or an undo or redo step (or a tooling restore). For a running engine's fault, how the faulted tower was hosted |
 | `fallbacks` | integer | The running count for this page life. A reader takes its highest value per `page_life`, never the row count. |
 | `writer_latched` | boolean | The engine save writer turned itself off this page life (also `writerLatched` on `window.__vcEngineBoot`). A running engine's fault (#874) also turns the writer off, and is reported as that fallback rather than here |
-| `page_life` | random id | Minted in memory at the page life's first row and never stored, so a reload gets a new one. It only groups rows from one page life; it cannot link a page life to anything else. |
+| `page_life` | random id | Minted in memory at the page life's first row and never stored, so a reload gets a new one. It only groups rows from one page life; it cannot link a page life to anything else. A changed recordings answer replaces it too: rows after that have no `settle` row under the new id, so the reliability readout leaves them out. |
 | `version` | the build's version | Which release sent the row |
 | `sha` | the build's short commit (`__APP_SHA__`) | Which exact build, so two deploys of one version stay apart |
 | `engaged_by` | `command`, `play` | Only on `engaged` rows: which branch engaged the page life. Absent reads as `none` |

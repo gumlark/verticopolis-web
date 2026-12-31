@@ -112,18 +112,19 @@ export function tabCountChoice(): CountMode | null {
 
 let decided: { key: string; decision: CountDecision } | undefined;
 
-/** Rule 5 for this page, read once: the cookie and the browser's settings do
- *  not change under a running page except through {@link stopCountingHere}. */
+/** Rule 5 for this page. A refusal latches, since Count me again starts at the
+ *  next visit. Until then it is read again on each call (a cookie read), since
+ *  Don't count me can be chosen in another window. */
 let refusedHere: boolean | undefined;
 
 function visitorRefused(): boolean {
   if (DESKTOP_BUILD) return false;
   try {
-    refusedHere ??= !mayCount();
+    refusedHere ||= !mayCount();
   } catch {
-    refusedHere = false;
+    refusedHere ||= false;
   }
-  return refusedHere;
+  return refusedHere === true;
 }
 
 /** Don't count me was just chosen on this page: send nothing from now on. */
@@ -140,20 +141,21 @@ export function resetCountingForTest(): void {
 
 /**
  * This page's decision. The first call takes `?count=` into the tab; later
- * calls reuse the answer until the address or the browser changes, since
- * every event asks.
+ * calls reuse the answer until the address, the browser or the visitor's
+ * refusal changes, since every event asks.
  */
 export function pageCounting(): CountDecision {
   const hostname = globalThis.location?.hostname ?? "";
   const search = globalThis.location?.search ?? "";
   const nav = globalThis.navigator as Navigator | undefined;
-  const key = `${hostname}|${search}|${String(nav?.webdriver)}|${nav?.userAgent ?? ""}`;
+  const refused = visitorRefused();
+  const key = `${hostname}|${search}|${String(nav?.webdriver)}|${nav?.userAgent ?? ""}|${refused}`;
   if (decided?.key === key) return decided.decision;
   const decision = countDecision({
     environment: DESKTOP_BUILD ? "production" : pageEnvironment(hostname),
     automated: automatedBrowser(nav),
     mode: tabCountMode(search, tabStore()),
-    refused: visitorRefused(),
+    refused,
   });
   decided = { key, decision };
   return decision;

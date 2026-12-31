@@ -1,6 +1,7 @@
 import { telemetryHostAllowed } from "./telemetry";
 import { gameplaySession } from "./analyticsSession";
 import { flushEngineStatus } from "./analyticsEngineStatus";
+import { setVisitRenewal } from "./analyticsSessionId";
 
 /**
  * Gameplay analytics: the module's public surface plus the boot wiring. The
@@ -69,6 +70,7 @@ export function startGameplaySession(): void {
   // refactor, a double boot) can't attach a second pair and double-count
   // session_end.
   if (!gameplaySession.arm()) return;
+  setVisitRenewal((swap) => gameplaySession.renewVisit(swap));
   // Only start the clock if the page is actually visible. A background-tab or
   // prerender open begins hidden; timing then starts when it first becomes
   // visible below, so hidden time is never counted as foreground play.
