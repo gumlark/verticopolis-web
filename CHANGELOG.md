@@ -25,6 +25,12 @@ prompt already tells players it is an engine update and shows the new version.
 Entries below 1.51.1 were curated from the commit history after the fact, so they
 are documentation only: no build that a client fetches carries them.
 
+## 4.24.2
+
+- Changing your answer about recordings now starts your visit count afresh.
+- No thanks now stops recording in your other open windows right away.
+- Don't count me now applies to your other open windows too.
+
 ## 4.24.1
 
 - The Bulletin now tells you when an elevator doesn't connect to the lobby, so you know why nobody rides it.
