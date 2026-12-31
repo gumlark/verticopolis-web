@@ -7,6 +7,7 @@ import {
   type EmergencyKind,
   type EmergencyDecision,
 } from "./analyticsCore";
+import { followVisitAnswer } from "./analyticsSessionId";
 
 /**
  * The free, per-action event trackers: app-chrome (`app_action`), gameplay
@@ -70,6 +71,7 @@ const appActionOnce = new Set<AppActionName>();
  *  (today `volume`) whose trigger can fire many times, so the count is "sessions
  *  that ever did X," not a firehose of every repeat. */
 export function trackAppActionOnce(action: AppActionName, detail?: string): void {
+  followVisitAnswer(); // a new visit number re-opens the latch
   if (appActionOnce.has(action)) return;
   appActionOnce.add(action);
   trackAppAction(action, detail);

@@ -158,7 +158,8 @@ function renewVisit(): void {
 /**
  * Keep the visit number in step with the recordings answer: note the answer it
  * is counted under, and replace it when that changes. It runs before anything
- * that carries or fills a number is composed, so an answer given in another
+ * that carries or fills a number is composed, and before a once-a-visit latch
+ * is read or set, so an answer given in another
  * window, or before a reload, is followed too. No answer (never asked, or
  * cookies blocked) changes nothing; a page whose cookies are blocked passes
  * its own answer.

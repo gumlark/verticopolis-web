@@ -169,6 +169,8 @@ class GameplaySession {
   /** A tool was selected. Fires `tool_used` once per distinct tool, so a session
    *  reports its tool mix rather than one event per selection. */
   noteToolUsed(tool: string): void {
+    // A changed answer opens a new window before its latches are read.
+    followVisitAnswer();
     if (this.toolsSeen.has(tool)) return;
     this.toolsSeen.add(tool);
     trackEvent("tool_used", { tool });
@@ -427,9 +429,10 @@ class GameplaySession {
    *  first build is not reported twice. */
   renewVisit(swap: () => void): void {
     const running = this.resumedAt !== null;
-    const built = this.built;
     flushEngineStatus();
     this.end(false, true);
+    // Read after `end` has folded the engine's pending events, which move it.
+    const built = this.built;
     swap();
     renewPageLifeId();
     this.startEpoch();

@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sendToRelay } from "./analyticsRelay";
 import { followVisitAnswer, resetVisitForTest } from "./analyticsSessionId";
-import { gameplaySession, startGameplaySession } from "./analytics";
+import { gameplaySession, startGameplaySession, trackAppActionOnce } from "./analytics";
+import { bindEngineBridge, drainEngineEvents, resetEngineBridge } from "./analyticsEngineBridge";
+import { trackMenuPick } from "./analyticsMenus";
 
 // What the session does when the visit number is replaced (the recordings
 // answer changed): the old window is reported, and the new one starts from
@@ -21,6 +23,25 @@ function sent(name: string): Record<string, unknown>[] {
     .map(([, props]) => props as Record<string, unknown>);
 }
 
+/** An engine drain holding `queue`, bound as the game binds the live tower. */
+function liveTower(queue: unknown[]) {
+  const tower = {
+    drainGameplayEvents: () => queue.splice(0) as never,
+    gameplayEventsDropped: 0,
+    gameplayEvents: { discardOnHandOff: false },
+  };
+  bindEngineBridge(() => tower);
+  return tower;
+}
+
+const placed = { name: "facility_placed", payload: { kind: "office", floor: 4, count: 1 } };
+
+/** Another window keeps an answer. The relay stub follows the cookie at each
+ *  send, as the real transport does. */
+function answeredElsewhere(answer: "yes" | "no" | ""): void {
+  document.cookie = answer ? `vc-consent=${answer}; Path=/` : "vc-consent=; Max-Age=0; Path=/";
+}
+
 /** No thanks, then OK, as the page hears them. */
 function declineThenAccept(): void {
   followVisitAnswer("no");
@@ -33,13 +54,17 @@ describe("the session when the visit number is replaced", () => {
     resetVisitForTest();
     window.location.href = prod;
     gameplaySession.reset();
-    vi.mocked(sendToRelay).mockReset();
+    resetEngineBridge();
+    vi.mocked(sendToRelay)
+      .mockReset()
+      .mockImplementation(() => followVisitAnswer());
     vi.useFakeTimers();
     vi.setSystemTime(0);
     startGameplaySession();
     gameplaySession.begin();
   });
   afterEach(() => {
+    answeredElsewhere("");
     vi.useRealTimers();
     window.location.href = localhost;
   });
@@ -77,6 +102,61 @@ describe("the session when the visit number is replaced", () => {
     declineThenAccept();
     gameplaySession.noteBuild("office", 5);
     expect(sent("first_build")).toHaveLength(1);
+  });
+
+  it("does not repeat a first build that the closing report itself folded", () => {
+    const queue: unknown[] = [placed];
+    liveTower(queue);
+    declineThenAccept();
+    gameplaySession.noteBuild("office", 5);
+    expect(sent("first_build")).toHaveLength(1);
+  });
+
+  it("folds the engine's events after another window's answer into the new window", () => {
+    const queue: unknown[] = [];
+    const tower = liveTower(queue);
+    answeredElsewhere("no");
+    gameplaySession.noteBuild("office", 4);
+    answeredElsewhere("yes");
+    queue.push(placed);
+    drainEngineEvents(tower); // the frame loop's drain, ahead of any other report
+    window.dispatchEvent(new Event("pagehide"));
+    expect(sent("session_builds")).toEqual([{ builds: 1 }, { builds: 1 }]);
+  });
+
+  it("reports a tool once in the new visit when another window changed the answer", () => {
+    answeredElsewhere("no");
+    gameplaySession.noteToolUsed("lobby");
+    answeredElsewhere("yes");
+    gameplaySession.noteToolUsed("office");
+    gameplaySession.noteToolUsed("office");
+    expect(sent("tool_used")).toEqual([{ tool: "lobby" }, { tool: "office" }]);
+  });
+
+  it("opens the once-a-visit actions again for the new visit, once each", () => {
+    answeredElsewhere("no");
+    trackAppActionOnce("desk_shown", "desk");
+    answeredElsewhere("yes");
+    trackAppActionOnce("desk_shown", "desk");
+    trackAppActionOnce("desk_shown", "desk");
+    expect(sent("app_action")).toHaveLength(2);
+  });
+
+  it("starts the new visit's menu picks with none before them", () => {
+    const pick = {
+      menu: "file",
+      item: "quick_save",
+      via: "pointer",
+      screen: "tower",
+      browsed: 0,
+      grayed: false,
+    } as const;
+    answeredElsewhere("no");
+    trackMenuPick(pick);
+    answeredElsewhere("yes");
+    trackMenuPick(pick);
+    trackMenuPick(pick);
+    expect(sent("menu_pick").map((p) => p.after)).toEqual(["none", "none", "quick_save"]);
   });
 
   it("gives the funnel a new page life, so the two numbers share no id", () => {

@@ -4,6 +4,7 @@ import type { GameplayEvent } from "@verticopolis/engine/events/gameplayEvents";
 import type { GameplayEventSource } from "@verticopolis/engine/port/portEvents";
 import { RateLimiter } from "./analyticsRateLimit";
 import { gameplaySession } from "./analyticsSession";
+import { followVisitAnswer } from "./analyticsSessionId";
 import { nextAnalyticsTower } from "./analyticsTower";
 import {
   trackBombOutcome,
@@ -256,6 +257,8 @@ export function drainEngineEvents(
     stats.discarded += batch.length;
     return;
   }
+  // Before the folds count or latch anything: a changed answer opens a new window.
+  if (batch.length > 0) followVisitAnswer();
   forwardGameplayEvents(batch, now);
 }
 
