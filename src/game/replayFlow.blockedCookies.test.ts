@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { startRecordings, resetReplayForTest, type ReplayClient } from "../analyticsReplay";
-import { followVisitAnswer, resetVisitForTest } from "../analyticsSessionId";
+import { followVisitAnswer, resetVisitForTest, sessionId } from "../analyticsSessionId";
 import { followPrivacyAnswer, resetRecordingsFlowForTest } from "./replayFlow";
 
 // The real flow, recording link and relay, on a page whose cookies are blocked:
@@ -46,9 +46,11 @@ describe("No thanks with cookies blocked", () => {
   it("counts the switch off under a new number with no recording id", async () => {
     followVisitAnswer("yes");
     await startRecordings(async () => client);
+    const recorded = sessionId();
     followPrivacyAnswer("no");
     const off = rows().find((r) => r.properties.action === "recordings_switch")!;
     expect(off.properties.detail).toBe("off");
+    expect(off.session).not.toBe(recorded);
     expect(off.properties).not.toHaveProperty("$session_id");
   });
 });
