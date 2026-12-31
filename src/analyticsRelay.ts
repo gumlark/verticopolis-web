@@ -1,3 +1,4 @@
+import { followVisitAnswer, renewingVisit, sessionId, visitRenewed } from "./analyticsSessionId";
 import { countProperties } from "./countRules";
 import type { EventProps } from "./analyticsAdapter";
 
@@ -10,20 +11,11 @@ import type { EventProps } from "./analyticsAdapter";
  * with `keepalive`. Best-effort and never-throw; since the D-1 cutover this is
  * the only custom-event transport (the dual-write window is closed).
  *
- * Within-session correlation comes from the per-session id (see {@link
- * sessionId}), created lazily on the first send and cached in `sessionStorage` so
- * it survives a reload within the tab (an "Update now" or WebGL-recovery resume
- * reload, or a manual refresh): every event from one continuous play session
- * shares it, instead of a new id per reload fragmenting the session. The id is
- * cleared when the tab closes, so a genuinely new tab starts a fresh session and
- * nothing points back to the visitor across sessions or devices (the lone edge is
- * browser tab-duplication / session-restore, which copies `sessionStorage` within
- * the same device and browsing lineage, briefly continuing the id: rare and
- * privacy-benign). It is minted on first send rather than at module load because
- * `crypto.randomUUID` is secure-context-only and evaluating it eagerly could
- * throw at import. `sessionStorage` is not a cookie or a `localStorage`
- * identifier, so this stays the cookieless posture that keeps the game
- * consent-banner-free.
+ * Within-session correlation comes from the per-tab visit number
+ * (`analyticsSessionId.ts`): every event from one continuous play session
+ * shares it, instead of a new id per reload fragmenting the session. It is not
+ * a cookie or a `localStorage` identifier, so this stays the cookieless posture
+ * that keeps the game consent-banner-free.
  */
 
 /** The same-origin relay path. No key, no cookie, no third-party domain. */
@@ -39,82 +31,6 @@ interface RelayBody {
   properties: Record<string, unknown>;
   session: string;
   ts: string;
-}
-
-/** The `sessionStorage` key the per-session id rides. `sessionStorage` (NOT
- *  `localStorage`) is deliberate: it survives a reload WITHIN a tab, so an
- *  app-initiated resume reload (an "Update now" reload, a WebGL-context-recovery
- *  reload) or a manual refresh keeps one continuous play session as ONE analytics
- *  session, instead of minting a new id each reload and fragmenting it. It is
- *  cleared when the tab closes, so a genuinely new tab starts a fresh session and
- *  nothing links a visitor across sessions or devices. The one edge: browser
- *  "Duplicate Tab" (and same-tab session-restore) copies `sessionStorage`, so a
- *  duplicated tab briefly continues the same id, on the same device and browsing
- *  lineage. That is rare and privacy-benign: still no cookie, no `localStorage`
- *  id, and no cross-device or persisted-across-sessions identity, so the
- *  cookieless, consent-banner-free posture holds. */
-const SESSION_KEY = "vc-analytics-session";
-
-/** In-memory memo of the per-session id for this page's life; seeded from
- *  `sessionStorage` on first use so a reload continues the same session. */
-let session: string | undefined;
-
-/** A best-effort id for a context without a secure `crypto.randomUUID` (plain
- *  HTTP, an older WebView). Correlation degrades to a
- *  lower-entropy id rather than the module throwing. */
-function fallbackId(): string {
-  return `s-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
-}
-
-/** The session id persisted for this tab, or undefined when absent or storage is
- *  unavailable. Wrapped: `sessionStorage.getItem` throws in some privacy modes,
- *  and a throw must degrade to a fresh in-memory id, never break the send path. */
-function readStoredSession(): string | undefined {
-  try {
-    const stored = typeof sessionStorage !== "undefined" ? sessionStorage.getItem(SESSION_KEY) : null;
-    return typeof stored === "string" && stored.length > 0 ? stored : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/** Best-effort persist of the session id. A throw (private mode, disabled
- *  storage) is swallowed: the id still works in memory for this page, it just
- *  won't survive a reload (today's pre-fix behavior). */
-function storeSession(id: string): void {
-  try {
-    if (typeof sessionStorage !== "undefined") sessionStorage.setItem(SESSION_KEY, id);
-  } catch {
-    /* private mode / disabled storage: degrade to in-memory only */
-  }
-}
-
-/**
- * The per-session id, created on first use and memoized. Resolution order:
- * in-memory memo, then the value persisted for this tab (so a reload continues
- * the same session), then a freshly minted id that is persisted for the tab.
- * Everything runs INSIDE the never-throw send path, not at module load:
- * `crypto.randomUUID` is secure-context-only, so evaluating it eagerly at import
- * could throw and crash boot before any host gate runs. An absent or throwing
- * `randomUUID`, or unavailable storage, falls back instead.
- */
-function sessionId(): string {
-  if (session !== undefined) return session;
-  const stored = readStoredSession();
-  if (stored !== undefined) {
-    session = stored;
-    return session;
-  }
-  let minted: string;
-  try {
-    minted =
-      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : fallbackId();
-  } catch {
-    minted = fallbackId();
-  }
-  session = minted;
-  storeSession(minted);
-  return session;
 }
 
 /** Extra properties every event carries while a play recording runs (its
@@ -148,10 +64,18 @@ function readLink(): Record<string, string> | null {
 function postToRelay(event: string, properties: Record<string, unknown>): void {
   let body: string;
   try {
-    const linked = readLink();
+    followVisitAnswer();
+    // What a renewal's old window reports never carries the new recording.
+    const linked = renewingVisit() ? null : readLink();
+    const sent = { ...properties };
+    // The tab's first number already counted the device's day and week.
+    if (visitRenewed()) {
+      if ("new_day" in sent) sent.new_day = false;
+      if ("new_week" in sent) sent.new_week = false;
+    }
     const payload: RelayBody = {
       event,
-      properties: { ...properties, ...linked, ...countProperties() },
+      properties: { ...sent, ...linked, ...countProperties() },
       session: sessionId(),
       ts: new Date().toISOString(),
     };

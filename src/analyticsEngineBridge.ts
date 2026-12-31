@@ -273,9 +273,8 @@ export function flushBeforeTowerSwap(): void {
 
 /** Bind the bridge to the live tower, so the session can fold the engine's
  *  last events before it reports (page hide) and before a swap, and drop them unsent when the
- *  window they belong to closes (`GameplaySession.startEpoch`, reached only
- *  from the session reset since #991). Called once at
- *  boot. */
+ *  window they belong to closes (`GameplaySession.startEpoch`, at a renewed
+ *  visit number and at the session reset). Called once at boot. */
 export function bindEngineBridge(live: () => GameplayEventSource | undefined): void {
   liveSource = live;
   gameplaySession.setEngineFlush((closing) => {

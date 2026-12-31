@@ -1,4 +1,5 @@
 import { trackEvent, type GameplayEvents } from "./analyticsCore";
+import { followVisitAnswer } from "./analyticsSessionId";
 import { APP_VERSION } from "./appVersion";
 import type { EngagedBy } from "./analyticsEngagement";
 import { FALLBACK_REASONS, type BootStage, type FallbackReason, type FallbackStage } from "./engineHost/engineBoot";
@@ -145,8 +146,11 @@ let engagedSent = false;
 
 /** The page-life id: minted at the page life's first row, held in memory
  *  only, so a reload starts a new one while the relay's session id carries
- *  over. */
+ *  over. It is renewed with the session id (No thanks, then OK). */
 export function pageLifeId(): string {
+  // Every row naming the page life asks here, so a new visit number is taken
+  // before the row is built and the two never straddle it.
+  followVisitAnswer();
   if (pageLife !== undefined) return pageLife;
   try {
     pageLife =
@@ -155,6 +159,11 @@ export function pageLifeId(): string {
     pageLife = fallbackId();
   }
   return pageLife;
+}
+
+/** The visit number was replaced: rows from here on name a new page life. */
+export function renewPageLifeId(): void {
+  pageLife = undefined;
 }
 
 function fallbackId(): string {

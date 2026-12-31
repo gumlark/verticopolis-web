@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { addPlayerTextSource, rememberPlayerText, resetPlayerTextForTest } from "./analyticsPlayerText";
 import { setRelayLink, type RelayLink } from "./analyticsRelay";
+import { followVisitAnswer } from "./analyticsSessionId";
 import {
+  ANSWER_CHECK_MS,
   MASK_REFRESH_MS,
   maskPlayerAttribute,
   REPLAY_COOKIE,
@@ -16,6 +18,7 @@ import {
 import { POSTHOG_PUBLIC_KEY } from "./posthogSetup";
 
 vi.mock("./analyticsRelay", () => ({ setRelayLink: vi.fn() }));
+vi.mock("./analyticsSessionId", () => ({ followVisitAnswer: vi.fn() }));
 
 function fakeClient(sessionId = "rec-1") {
   return {
@@ -199,5 +202,85 @@ describe("stopRecordings", () => {
     const doc = { cookie: "" };
     stopRecordings(doc);
     expect(doc.cookie.startsWith(`${REPLAY_COOKIE}=;`)).toBe(true);
+  });
+});
+
+describe("No thanks given in another window", () => {
+  /** What posthog-js asks before it sends an event, a recording batch included. */
+  const sends = () => {
+    const gate = replayConfig().before_send as (r: unknown) => unknown;
+    return gate({ event: "$snapshot" }) !== null;
+  };
+  const keep = (cookie: string) => {
+    document.cookie = cookie;
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.mocked(followVisitAnswer).mockClear();
+    keep("vc-consent=yes; Path=/");
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    keep("vc-consent=; Max-Age=0; Path=/");
+    keep("vc-dont-count=; Max-Age=0; Path=/");
+  });
+
+  it("sends nothing more and carries no recording id from that moment", async () => {
+    await startRecordings(async () => fakeClient("rec-7"));
+    const linked = lastLink()!;
+    expect(sends()).toBe(true);
+    expect(linked()).toEqual({ $session_id: "rec-7" });
+    keep("vc-consent=no; Path=/");
+    expect(sends()).toBe(false);
+    expect(linked()).toBeNull();
+  });
+
+  it("stops the recording without waiting for this window to be touched", async () => {
+    const c = fakeClient();
+    await startRecordings(async () => c);
+    vi.advanceTimersByTime(ANSWER_CHECK_MS * 3);
+    expect(recordingsRunning()).toBe(true);
+    keep("vc-consent=no; Path=/");
+    vi.advanceTimersByTime(ANSWER_CHECK_MS);
+    expect(recordingsRunning()).toBe(false);
+    expect(c.stopSessionRecording).toHaveBeenCalledTimes(1);
+    expect(c.set_config).toHaveBeenLastCalledWith({ disable_persistence: true });
+    expect(followVisitAnswer).toHaveBeenCalledWith("no");
+    expect(lastLink()).toBeNull();
+  });
+
+  it("stops on Don't count me too", async () => {
+    await startRecordings(async () => fakeClient());
+    keep("vc-dont-count=yes; Path=/");
+    vi.advanceTimersByTime(ANSWER_CHECK_MS);
+    expect(recordingsRunning()).toBe(false);
+  });
+
+  it("stops as soon as the browser reports the cookie change", async () => {
+    const jar = new EventTarget();
+    vi.stubGlobal("cookieStore", jar);
+    await startRecordings(async () => fakeClient());
+    keep("vc-consent=no; Path=/");
+    jar.dispatchEvent(new Event("change"));
+    expect(recordingsRunning()).toBe(false);
+  });
+
+  it("never records when the answer changed while the client loaded", async () => {
+    const c = fakeClient();
+    let finish: (v: ReplayClient) => void = () => {};
+    const pending = startRecordings(() => new Promise((r) => (finish = r)));
+    keep("vc-consent=no; Path=/");
+    finish(c);
+    await pending;
+    expect(c.stopSessionRecording).toHaveBeenCalledTimes(1);
+    expect(recordingsRunning()).toBe(false);
+  });
+
+  it("stops watching once recordings are off", async () => {
+    await startRecordings(async () => fakeClient());
+    stopRecordings(null);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

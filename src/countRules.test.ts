@@ -203,6 +203,18 @@ describe("pageCounting on the live page", () => {
     expect(pageCounting().send).toBe(false);
   });
 
+  it("stops an open page when Don't count me is chosen in another window, until the next visit", () => {
+    window.location.href = "https://verticopolis.com/";
+    expect(pageCounting().send).toBe(true);
+    document.cookie = "vc-dont-count=yes; Path=/";
+    expect(pageCounting().send).toBe(false);
+    // Count me again, chosen elsewhere, starts at this page's next load.
+    document.cookie = "vc-dont-count=; Max-Age=0; Path=/";
+    expect(pageCounting().send).toBe(false);
+    resetCountingForTest();
+    expect(pageCounting().send).toBe(true);
+  });
+
   it("sends nothing from a browser that sends Do Not Track", () => {
     window.location.href = "https://verticopolis.com/";
     Object.defineProperty(navigator, "doNotTrack", { value: "1", configurable: true });

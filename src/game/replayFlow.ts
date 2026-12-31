@@ -2,6 +2,7 @@ import { trackAppAction } from "../analyticsActions";
 import { consentAnswer, setConsentAnswer, type ConsentAnswer } from "@verticopolis/components/consent/answer";
 import { recordingsOffered } from "../analyticsConsent";
 import { startRecordings, stopRecordings } from "../analyticsReplay";
+import { followVisitAnswer } from "../analyticsSessionId";
 import type { PromptAnswer } from "@verticopolis/components/consent/prompt";
 import { openPrivacyWindow } from "../ui/privacyWindow";
 import { showRecordingsPrompt } from "../ui/replayPrompt";
@@ -23,6 +24,8 @@ export interface RecordingsDeps {
   offered(): boolean;
   read(): ConsentAnswer | null;
   save(answer: ConsentAnswer): void;
+  /** Keep the counts' visit number in step with the answer. */
+  follow(answer: ConsentAnswer): void;
   start(): void;
   stop(): void;
   ask(onAnswer: (a: PromptAnswer) => void): () => void;
@@ -34,6 +37,7 @@ const liveDeps: RecordingsDeps = {
   offered: () => recordingsOffered(),
   read: () => consentAnswer(),
   save: (a) => setConsentAnswer(a),
+  follow: (a) => followVisitAnswer(a),
   start: () => void startRecordings(),
   stop: () => stopRecordings(),
   ask: (onAnswer) => showRecordingsPrompt(onAnswer, () => openPrivacyWindow("recordings_prompt")),
@@ -52,6 +56,7 @@ function answerNow(deps: RecordingsDeps): ConsentAnswer | null {
 function keep(answer: ConsentAnswer, deps: RecordingsDeps): void {
   pageAnswer = answer;
   deps.save(answer);
+  deps.follow(answer);
 }
 
 /** Run at boot, once the game exists. Never throws. */
@@ -67,8 +72,8 @@ export function startRecordingsFlow(deps: RecordingsDeps = liveDeps): void {
         if (answerNow(deps) !== null) return;
         closePrompt = deps.ask((a) => {
           closePrompt = null;
-          deps.count("recordings_answer", a);
           keep(a === "yes" ? "yes" : "no", deps);
+          deps.count("recordings_answer", a);
           if (a === "yes") deps.start();
         });
       }, PROMPT_DELAY_MS);
@@ -102,6 +107,7 @@ export function followPrivacyAnswer(answer: ConsentAnswer, deps: RecordingsDeps 
   closePrompt?.();
   closePrompt = null;
   pageAnswer = answer;
+  deps.follow(answer);
   deps.count("recordings_switch", answer === "yes" ? "on" : "off");
   if (answer === "yes" && deps.offered()) deps.start();
   else deps.stop();
@@ -112,6 +118,7 @@ export function stopRecordingsForPrivacy(deps: RecordingsDeps = liveDeps): void 
   closePrompt?.();
   closePrompt = null;
   pageAnswer = "no";
+  deps.follow("no");
   deps.stop();
 }
 
